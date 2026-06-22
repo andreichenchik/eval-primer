@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+description: 'Getting started'
+# Optionally set API keys here instead of exporting environment variables.
+# Never commit real keys to source control.
+# env:
+#   OPENAI_API_KEY: sk-...
+prompts:
+  - 'Translate the following English text to {{language}}. Respond with ONLY a JSON object of this exact shape: {"original": "<the original English text>", "translation": "<the {{language}} translation>"} Text: {{input}}'
+
+providers:
+  - id: openai:chat:gpt-5.5
+    config:
+      showThinking: false
+  - id: openai:chat:gpt-5.4-mini
+    config:
+      showThinking: false
+  # pi CLI as a provider (like `claude -p`); prompt is passed as the last argument.
+  - id: 'exec: pi -p --no-tools --mode text'
+    label: pi
+  # Or setup models from other providers
+  # - anthropic:messages:claude-sonnet-4-6
+  # - google:gemini-3.1-pro-preview
+
+# Shared pipeline: these assertions run for EVERY test below.
+# Per-test sections only supply vars (the inputs) and a language-specific substring.
+defaultTest:
+  options:
+    provider: openai:chat:gpt-5.5 # default judge for llm-rubric
+  assert:
+    # format: valid JSON with exactly the two required string fields
+    - type: is-json
+      value:
+        type: object
+        required: [original, translation]
+        properties:
+          original:
+            type: string
+          translation:
+            type: string
+        additionalProperties: false
+    # original field must echo the input exactly
+    - type: javascript
+      value: JSON.parse(output).original === context.vars.input
+    # translation field must be present, a string, and non-empty
+    - type: javascript
+      value: typeof JSON.parse(output).translation === 'string' && JSON.parse(output).translation.trim().length > 0
+    # LLM-as-judge jury (generic, language taken from vars): >= 1 of 2 judges agrees
+    - type: assert-set
+      threshold: 0.5
+      assert:
+        - type: llm-rubric
+          value: 'The "translation" field is a correct, natural {{language}} translation of the "original" field.'
+          threshold: 0.95
+          provider: openai:chat:gpt-5.5
+        - type: llm-rubric
+          value: 'The "translation" field is a correct, natural {{language}} translation of the "original" field.'
+          threshold: 0.95
+          provider: openai:chat:gpt-5.4-mini
+
+tests:
+  - vars:
+      language: French
+      input: Hello world
+    assert:
+      - type: contains
+        value: 'Bonjour le monde'
+  - vars:
+      language: Spanish
+      input: Where is the library?
+    assert:
+      - type: icontains
+        value: 'Dónde está la biblioteca'
+  - vars:
+      language: German
+      input: Good morning
+    assert:
+      - type: contains
+        value: 'Guten Morgen'
